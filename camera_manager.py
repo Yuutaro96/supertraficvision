@@ -146,6 +146,7 @@ class CameraStream:
 
     def reload_lines(self):
         self.line_counter.load_lines()
+        self.line_counter.load_pairs()
 
     def reload_roi(self):
         self._roi_points = database.get_roi(self.id)

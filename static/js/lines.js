@@ -358,8 +358,18 @@ async function loadFrame() {
   img.src = `/api/frame/${currentCam}?t=${Date.now()}`;
 }
 
+async function loadActiveAforo() {
+  const el = document.getElementById("activeAforo");
+  const aforos = await API.get(`/api/aforos?camera_id=${currentCam}`);
+  const active = aforos.find((a) => a.active);
+  el.innerHTML = active
+    ? `Aforo activo: <strong>${escapeHtml(active.name)}</strong> · <a href="/aforos">Cambiar en Aforos</a>`
+    : `Esta cámara no tiene aforo activo. <a href="/aforos">Crea uno en Aforos</a> antes de dibujar líneas.`;
+}
+
 async function loadLines() {
   if (!currentCam) return;
+  await loadActiveAforo();
   existingLines = await API.get(`/api/lines/${currentCam}`);
   renderLineTable();
   refreshPairLineSelects();

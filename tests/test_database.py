@@ -3,6 +3,7 @@ import database
 
 def test_camera_crud(temp_db):
     cam = database.create_camera("Cam 1", "rtsp://x", True)
+    database.create_aforo(cam["id"], name="Aforo test")
     assert cam["id"] > 0
     assert database.get_camera(cam["id"])["name"] == "Cam 1"
 
@@ -17,6 +18,7 @@ def test_camera_crud(temp_db):
 def test_line_zero_coordinate_is_kept(temp_db):
     """update_line no debe tratar 0 como 'sin cambio' (bug clásico de truthiness)."""
     cam = database.create_camera("Cam 1", "rtsp://x")
+    database.create_aforo(cam["id"], name="Aforo test")
     line = database.create_line(cam["id"], "L1", x1=10, y1=10, x2=20, y2=20)
 
     updated = database.update_line(line["id"], x1=0, y1=0)
@@ -27,6 +29,7 @@ def test_line_zero_coordinate_is_kept(temp_db):
 
 def test_unsynced_counts_roundtrip(temp_db):
     cam = database.create_camera("Cam 1", "rtsp://x")
+    database.create_aforo(cam["id"], name="Aforo test")
     line = database.create_line(cam["id"], "L1", 0, 0, 10, 10)
 
     database.record_count(cam["id"], line["id"], "Auto", "IN")
@@ -44,6 +47,7 @@ def test_unsynced_counts_roundtrip(temp_db):
 
 def test_roi_roundtrip(temp_db):
     cam = database.create_camera("Cam 1", "rtsp://x")
+    database.create_aforo(cam["id"], name="Aforo test")
     assert database.get_roi(cam["id"]) == []
 
     points = [[10, 10], [50, 10], [50, 50]]

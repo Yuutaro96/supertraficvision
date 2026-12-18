@@ -12,6 +12,7 @@ Ejecutar:
 """
 
 import asyncio
+import os
 import io
 import csv
 import queue
@@ -238,6 +239,11 @@ def page_cameras():
 @app.get("/lines", response_class=HTMLResponse)
 def page_lines():
     return _page("lines.html")
+
+
+@app.get("/aforos", response_class=HTMLResponse)
+def page_aforos():
+    return _page("aforos.html")
 
 
 @app.get("/reports", response_class=HTMLResponse)
@@ -473,21 +479,111 @@ def delete_line_pair(pair_id: int):
 
 
 # ---------------------------------------------------------------------------
+# API Aforos (levantamientos por intersección)
+# ---------------------------------------------------------------------------
+class AforoIn(BaseModel):
+    camera_id: int
+    name: str
+    interseccion: Optional[str] = None
+    tipo: Optional[str] = None
+    carriles: Optional[str] = None
+    anchos_via: Optional[str] = None
+    notas: Optional[str] = None
+    activate: bool = True
+
+
+class AforoUpdate(BaseModel):
+    name: Optional[str] = None
+    interseccion: Optional[str] = None
+    tipo: Optional[str] = None
+    carriles: Optional[str] = None
+    anchos_via: Optional[str] = None
+    notas: Optional[str] = None
+
+
+AFOROS_PHOTOS_DIR = os.path.join(config.BASE_DIR, "aforo_fotos")
+
+
+@app.get("/api/aforos")
+def list_aforos(camera_id: Optional[int] = None):
+    return database.get_aforos(camera_id)
+
+
+@app.post("/api/aforos")
+def create_aforo(body: AforoIn):
+    if not database.get_camera(body.camera_id):
+        raise HTTPException(status_code=404, detail="Cámara no encontrada")
+    aforo = database.create_aforo(
+        body.camera_id, activate=body.activate, name=body.name,
+        interseccion=body.interseccion, tipo=body.tipo, carriles=body.carriles,
+        anchos_via=body.anchos_via, notas=body.notas,
+    )
+    if aforo["active"]:
+        manager.reload_lines(body.camera_id)
+    return aforo
+
+
+@app.put("/api/aforos/{aforo_id}")
+def update_aforo(aforo_id: int, body: AforoUpdate):
+    updated = database.update_aforo(aforo_id, **body.model_dump(exclude_unset=True))
+    if not updated:
+        raise HTTPException(status_code=404, detail="Aforo no encontrado")
+    return updated
+
+
+@app.post("/api/aforos/{aforo_id}/activate")
+def activate_aforo(aforo_id: int):
+    aforo = database.activate_aforo(aforo_id)
+    if not aforo:
+        raise HTTPException(status_code=404, detail="Aforo no encontrado")
+    manager.reload_lines(aforo["camera_id"])
+    return aforo
+
+
+@app.post("/api/aforos/{aforo_id}/photo")
+async def upload_aforo_photo(aforo_id: int, file: UploadFile = File(...)):
+    aforo = database.get_aforo(aforo_id)
+    if not aforo:
+        raise HTTPException(status_code=404, detail="Aforo no encontrado")
+    if file.content_type not in ("image/jpeg", "image/png", "image/webp"):
+        raise HTTPException(status_code=400, detail="La foto debe ser JPG, PNG o WebP")
+    data = await file.read()
+    if len(data) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="La foto no puede pasar de 10 MB")
+    os.makedirs(AFOROS_PHOTOS_DIR, exist_ok=True)
+    ext = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}[file.content_type]
+    path = os.path.join(AFOROS_PHOTOS_DIR, f"aforo_{aforo_id}{ext}")
+    with open(path, "wb") as f:
+        f.write(data)
+    database.set_aforo_photo(aforo_id, path)
+    return database.get_aforo(aforo_id)
+
+
+@app.get("/api/aforos/{aforo_id}/photo")
+def get_aforo_photo(aforo_id: int):
+    aforo = database.get_aforo(aforo_id)
+    if not aforo or not aforo.get("foto_path") or not os.path.exists(aforo["foto_path"]):
+        raise HTTPException(status_code=404, detail="Sin foto")
+    return FileResponse(aforo["foto_path"])
+
+
+# ---------------------------------------------------------------------------
 # API Conteos y reportes
 # ---------------------------------------------------------------------------
 @app.get("/api/counts")
 def get_counts(camera_id: Optional[int] = None, line_id: Optional[int] = None,
                class_name: Optional[str] = None, date_from: Optional[str] = None,
-               date_to: Optional[str] = None, limit: int = 200):
+               date_to: Optional[str] = None, limit: int = 200,
+               aforo_id: Optional[int] = None):
     return database.query_counts(camera_id, line_id, class_name,
-                                 date_from, date_to, limit)
+                                 date_from, date_to, limit, aforo_id=aforo_id)
 
 
 @app.get("/api/counts/summary")
 def get_summary(camera_id: Optional[int] = None, date_from: Optional[str] = None,
-                date_to: Optional[str] = None):
+                date_to: Optional[str] = None, aforo_id: Optional[int] = None):
     return {
-        "by_hour": database.summary_by_hour(camera_id, date_from, date_to),
+        "by_hour": database.summary_by_hour(camera_id, date_from, date_to, aforo_id=aforo_id),
         "totals_today": database.totals_today(camera_id),
     }
 
@@ -495,9 +591,9 @@ def get_summary(camera_id: Optional[int] = None, date_from: Optional[str] = None
 @app.get("/api/counts/export/csv")
 def export_csv(camera_id: Optional[int] = None, line_id: Optional[int] = None,
                class_name: Optional[str] = None, date_from: Optional[str] = None,
-               date_to: Optional[str] = None):
+               date_to: Optional[str] = None, aforo_id: Optional[int] = None):
     rows = database.query_counts(camera_id, line_id, class_name,
-                                 date_from, date_to, limit=None)
+                                 date_from, date_to, limit=None, aforo_id=aforo_id)
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(["id", "timestamp", "camara", "linea", "movimiento",

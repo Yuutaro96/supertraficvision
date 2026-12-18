@@ -19,6 +19,7 @@ def _detections(tracker_ids, class_ids, xyxy=None):
 
 def test_crossing_uses_majority_class_across_frames(temp_db):
     cam = database.create_camera("Cam 1", "rtsp://x")
+    database.create_aforo(cam["id"], name="Aforo test")
     database.create_line(cam["id"], "A", 0, 0, 10, 10)
     lc = LineCounter(cam["id"])
 
@@ -36,6 +37,7 @@ def test_crossing_uses_majority_class_across_frames(temp_db):
 
 def test_voted_class_falls_back_without_history(temp_db):
     cam = database.create_camera("Cam 1", "rtsp://x")
+    database.create_aforo(cam["id"], name="Aforo test")
     database.create_line(cam["id"], "A", 0, 0, 10, 10)
     lc = LineCounter(cam["id"])
 
@@ -44,6 +46,7 @@ def test_voted_class_falls_back_without_history(temp_db):
 
 def test_load_lines_preserves_counters_for_unchanged_lines(temp_db):
     cam = database.create_camera("Cam 1", "rtsp://x")
+    database.create_aforo(cam["id"], name="Aforo test")
     line_a = database.create_line(cam["id"], "A", 0, 0, 10, 10)
 
     lc = LineCounter(cam["id"])
@@ -63,6 +66,7 @@ def test_load_lines_preserves_counters_for_unchanged_lines(temp_db):
 
 def test_load_lines_resets_counter_when_geometry_changes(temp_db):
     cam = database.create_camera("Cam 1", "rtsp://x")
+    database.create_aforo(cam["id"], name="Aforo test")
     line_a = database.create_line(cam["id"], "A", 0, 0, 10, 10)
 
     lc = LineCounter(cam["id"])
@@ -79,6 +83,7 @@ def test_load_lines_resets_counter_when_geometry_changes(temp_db):
 
 def test_load_lines_drops_deleted_lines(temp_db):
     cam = database.create_camera("Cam 1", "rtsp://x")
+    database.create_aforo(cam["id"], name="Aforo test")
     line_a = database.create_line(cam["id"], "A", 0, 0, 10, 10)
     line_b = database.create_line(cam["id"], "B", 5, 5, 15, 15)
 
@@ -102,6 +107,7 @@ def _bottom_center_detections(y, tracker_id=1, class_id=2):
 
 def test_line_pair_confirms_turn_when_same_tracker_crosses_both_lines(temp_db):
     cam = database.create_camera("Cam 1", "rtsp://x")
+    database.create_aforo(cam["id"], name="Aforo test")
     entry = database.create_line(cam["id"], "Entrada", 0, 0, 100, 0, movement="GIRO_IZQ")
     exitl = database.create_line(cam["id"], "Salida", 0, 50, 100, 50, movement="GIRO_IZQ")
     database.create_line_pair(cam["id"], "Giro confirmado", "GIRO_IZQ",
@@ -134,6 +140,7 @@ def test_line_pair_does_not_confirm_a_different_tracker(temp_db):
     """Un vehículo distinto cruzando la salida no debe confirmar el par de
     otro tracker_id que nunca cruzó la entrada."""
     cam = database.create_camera("Cam 1", "rtsp://x")
+    database.create_aforo(cam["id"], name="Aforo test")
     entry = database.create_line(cam["id"], "Entrada", 0, 0, 100, 0)
     exitl = database.create_line(cam["id"], "Salida", 0, 50, 100, 50)
     database.create_line_pair(cam["id"], "Giro", "GIRO_IZQ", entry["id"], exitl["id"])
@@ -150,6 +157,7 @@ def test_line_pair_does_not_confirm_a_different_tracker(temp_db):
 
 def test_deleting_entry_line_also_deletes_dependent_pair(temp_db):
     cam = database.create_camera("Cam 1", "rtsp://x")
+    database.create_aforo(cam["id"], name="Aforo test")
     entry = database.create_line(cam["id"], "Entrada", 0, 0, 100, 0)
     exitl = database.create_line(cam["id"], "Salida", 0, 50, 100, 50)
     pair = database.create_line_pair(cam["id"], "Giro", "GIRO_IZQ", entry["id"], exitl["id"])
@@ -164,6 +172,7 @@ def test_deleting_entry_line_also_deletes_dependent_pair(temp_db):
 
 def test_line_pair_expires_pending_entry_after_max_seconds(temp_db):
     cam = database.create_camera("Cam 1", "rtsp://x")
+    database.create_aforo(cam["id"], name="Aforo test")
     entry = database.create_line(cam["id"], "Entrada", 0, 0, 100, 0)
     exitl = database.create_line(cam["id"], "Salida", 0, 50, 100, 50)
     database.create_line_pair(cam["id"], "Giro", "GIRO_IZQ", entry["id"], exitl["id"], max_seconds=15)

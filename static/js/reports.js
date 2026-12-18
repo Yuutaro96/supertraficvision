@@ -9,6 +9,8 @@ function buildQuery() {
   const from = document.getElementById("fFrom").value;
   const to = document.getElementById("fTo").value;
   if (cam) params.set("camera_id", cam);
+  const aforo = document.getElementById("fAforo").value;
+  if (aforo) params.set("aforo_id", aforo);
   if (cls) params.set("class_name", cls);
   if (from) params.set("date_from", from);
   if (to) params.set("date_to", to);
@@ -43,6 +45,13 @@ async function loadFilters() {
   const camSel = document.getElementById("fCamera");
   camSel.innerHTML = `<option value="">Todas</option>` +
     cams.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("");
+  const aforos = await API.get("/api/aforos");
+  document.getElementById("fAforo").innerHTML = `<option value="">Todos</option>` +
+    aforos.map((a) => {
+      const cam = cams.find((c) => c.id === a.camera_id);
+      const label = `${a.name}${cam ? " · " + cam.name : ""}${a.active ? " (activo)" : ""}`;
+      return `<option value="${a.id}">${escapeHtml(label)}</option>`;
+    }).join("");
   const clsSel = document.getElementById("fClass");
   clsSel.innerHTML = `<option value="">Todas</option>` +
     META.classes.map((c) => `<option value="${c.name}">${c.emoji} ${c.name}</option>`).join("");

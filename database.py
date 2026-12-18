@@ -46,6 +46,23 @@ def init_db() -> None:
                 control_config    TEXT
             );
 
+            CREATE TABLE IF NOT EXISTS aforos (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                camera_id      INTEGER NOT NULL,
+                name           TEXT NOT NULL,
+                interseccion   TEXT,
+                tipo           TEXT,
+                carriles       TEXT,
+                anchos_via     TEXT,
+                notas          TEXT,
+                foto_path      TEXT,
+                active         INTEGER NOT NULL DEFAULT 0,
+                started_at     TEXT,
+                ended_at       TEXT,
+                created_at     TEXT NOT NULL,
+                FOREIGN KEY (camera_id) REFERENCES cameras(id) ON DELETE CASCADE
+            );
+
             CREATE TABLE IF NOT EXISTS lines (
                 id          INTEGER PRIMARY KEY AUTOINCREMENT,
                 camera_id   INTEGER NOT NULL,
@@ -114,13 +131,53 @@ def init_db() -> None:
             "ALTER TABLE cameras ADD COLUMN control_config TEXT",
             "ALTER TABLE lines ADD COLUMN count_side TEXT NOT NULL DEFAULT 'AMBOS'",
             "ALTER TABLE lines ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'",
+            "ALTER TABLE lines ADD COLUMN aforo_id INTEGER",
+            "ALTER TABLE counts ADD COLUMN aforo_id INTEGER",
+            "ALTER TABLE counts ADD COLUMN line_name TEXT",
+            "ALTER TABLE counts ADD COLUMN movement TEXT",
         ):
             try:
                 conn.execute(ddl)
                 conn.commit()
             except sqlite3.OperationalError:
                 pass
+        _migrate_aforos(conn)
     _load_settings()
+
+
+def _migrate_aforos(conn: sqlite3.Connection) -> None:
+    """Asigna líneas y conteos previos a un aforo por cámara y copia el
+    nombre/movimiento de cada línea en sus conteos. Es idempotente."""
+    now = datetime.now().isoformat()
+    for cam in conn.execute("SELECT id, name FROM cameras").fetchall():
+        cam_id = cam["id"]
+        has_orphans = conn.execute(
+            "SELECT 1 FROM lines WHERE camera_id = ? AND aforo_id IS NULL "
+            "UNION ALL SELECT 1 FROM counts WHERE camera_id = ? AND aforo_id IS NULL LIMIT 1",
+            (cam_id, cam_id),
+        ).fetchone()
+        if not has_orphans:
+            continue
+        has_active = conn.execute(
+            "SELECT 1 FROM aforos WHERE camera_id = ? AND active = 1", (cam_id,)
+        ).fetchone()
+        cur = conn.execute(
+            "INSERT INTO aforos(camera_id, name, active, started_at, created_at) "
+            "VALUES(?, ?, ?, ?, ?)",
+            (cam_id, f"{cam['name']} (datos anteriores)", 0 if has_active else 1, now, now),
+        )
+        aforo_id = cur.lastrowid
+        conn.execute("UPDATE lines SET aforo_id = ? WHERE camera_id = ? AND aforo_id IS NULL",
+                     (aforo_id, cam_id))
+        conn.execute("UPDATE counts SET aforo_id = ? WHERE camera_id = ? AND aforo_id IS NULL",
+                     (aforo_id, cam_id))
+    conn.execute("""
+        UPDATE counts SET
+            line_name = (SELECT name FROM lines WHERE lines.id = counts.line_id),
+            movement = (SELECT movement FROM lines WHERE lines.id = counts.line_id)
+        WHERE line_name IS NULL
+    """)
+    conn.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -282,6 +339,102 @@ def set_roi(camera_id: int, points: List[List[int]]) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Aforos (levantamientos por intersección)
+# ---------------------------------------------------------------------------
+AFORO_FIELDS = ("name", "interseccion", "tipo", "carriles", "anchos_via", "notas")
+
+
+def get_aforos(camera_id: Optional[int] = None) -> List[Dict]:
+    q = "SELECT * FROM aforos"
+    params: List[Any] = []
+    if camera_id is not None:
+        q += " WHERE camera_id = ?"
+        params.append(camera_id)
+    q += " ORDER BY id DESC"
+    with _lock, _connect() as conn:
+        rows = conn.execute(q, params).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_aforo(aforo_id: int) -> Optional[Dict]:
+    with _lock, _connect() as conn:
+        row = conn.execute("SELECT * FROM aforos WHERE id = ?", (aforo_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def get_active_aforo(camera_id: int) -> Optional[Dict]:
+    with _lock, _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM aforos WHERE camera_id = ? AND active = 1", (camera_id,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def create_aforo(camera_id: int, activate: bool = True, **fields) -> Dict:
+    now = datetime.now().isoformat()
+    values = {k: fields.get(k) for k in AFORO_FIELDS}
+    with _lock, _connect() as conn:
+        if activate:
+            conn.execute(
+                "UPDATE aforos SET active = 0, ended_at = COALESCE(ended_at, ?) "
+                "WHERE camera_id = ? AND active = 1",
+                (now, camera_id),
+            )
+        cur = conn.execute(
+            "INSERT INTO aforos(camera_id, name, interseccion, tipo, carriles, anchos_via, "
+            "notas, active, started_at, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (camera_id, values["name"], values["interseccion"], values["tipo"],
+             values["carriles"], values["anchos_via"], values["notas"],
+             1 if activate else 0, now if activate else None, now),
+        )
+        conn.commit()
+        aid = cur.lastrowid
+    return get_aforo(aid)
+
+
+def update_aforo(aforo_id: int, **fields) -> Optional[Dict]:
+    current = get_aforo(aforo_id)
+    if not current:
+        return None
+    values = {k: fields[k] if k in fields else current[k] for k in AFORO_FIELDS}
+    with _lock, _connect() as conn:
+        conn.execute(
+            "UPDATE aforos SET name=?, interseccion=?, tipo=?, carriles=?, anchos_via=?, notas=? "
+            "WHERE id=?",
+            (values["name"], values["interseccion"], values["tipo"], values["carriles"],
+             values["anchos_via"], values["notas"], aforo_id),
+        )
+        conn.commit()
+    return get_aforo(aforo_id)
+
+
+def activate_aforo(aforo_id: int) -> Optional[Dict]:
+    aforo = get_aforo(aforo_id)
+    if not aforo:
+        return None
+    now = datetime.now().isoformat()
+    with _lock, _connect() as conn:
+        conn.execute(
+            "UPDATE aforos SET active = 0, ended_at = COALESCE(ended_at, ?) "
+            "WHERE camera_id = ? AND active = 1 AND id != ?",
+            (now, aforo["camera_id"], aforo_id),
+        )
+        conn.execute(
+            "UPDATE aforos SET active = 1, ended_at = NULL, "
+            "started_at = COALESCE(started_at, ?) WHERE id = ?",
+            (now, aforo_id),
+        )
+        conn.commit()
+    return get_aforo(aforo_id)
+
+
+def set_aforo_photo(aforo_id: int, path: str) -> None:
+    with _lock, _connect() as conn:
+        conn.execute("UPDATE aforos SET foto_path = ? WHERE id = ?", (path, aforo_id))
+        conn.commit()
+
+
+# ---------------------------------------------------------------------------
 # Líneas
 # ---------------------------------------------------------------------------
 def get_lines(camera_id: int) -> List[Dict]:
@@ -291,10 +444,14 @@ def get_lines(camera_id: int) -> List[Dict]:
     conteos confirmados: no tienen geometría real, así que no deben
     evaluarse como sv.LineZone (magnitud cero) ni mostrarse en el editor.
     """
+    active = get_active_aforo(camera_id)
+    if not active:
+        return []
     with _lock, _connect() as conn:
         rows = conn.execute(
-            "SELECT * FROM lines WHERE camera_id = ? AND source != 'pair' ORDER BY id",
-            (camera_id,),
+            "SELECT * FROM lines WHERE camera_id = ? AND aforo_id = ? AND source != 'pair' "
+            "ORDER BY id",
+            (camera_id, active["id"]),
         ).fetchall()
     return [dict(r) for r in rows]
 
@@ -308,11 +465,15 @@ def get_line(line_id: int) -> Optional[Dict]:
 def create_line(camera_id: int, name: str, x1: int, y1: int, x2: int, y2: int,
                 movement: str = "RECTO", count_side: str = "AMBOS",
                 source: str = "manual") -> Dict:
+    active = get_active_aforo(camera_id)
+    if not active:
+        raise ValueError("La cámara no tiene un aforo activo; crea un aforo antes de dibujar líneas")
     with _lock, _connect() as conn:
         cur = conn.execute(
-            "INSERT INTO lines(camera_id, name, x1, y1, x2, y2, movement, count_side, source, created_at) "
-            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (camera_id, name, x1, y1, x2, y2, movement, count_side, source, datetime.now().isoformat()),
+            "INSERT INTO lines(camera_id, aforo_id, name, x1, y1, x2, y2, movement, count_side, source, created_at) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (camera_id, active["id"], name, x1, y1, x2, y2, movement, count_side, source,
+             datetime.now().isoformat()),
         )
         conn.commit()
         lid = cur.lastrowid
@@ -359,9 +520,14 @@ def delete_line(line_id: int) -> bool:
 # Pares de líneas (entrada + salida) - giros confirmados por tracker_id
 # ---------------------------------------------------------------------------
 def get_line_pairs(camera_id: int) -> List[Dict]:
+    active = get_active_aforo(camera_id)
+    if not active:
+        return []
     with _lock, _connect() as conn:
         rows = conn.execute(
-            "SELECT * FROM line_pairs WHERE camera_id = ? ORDER BY id", (camera_id,)
+            "SELECT * FROM line_pairs WHERE camera_id = ? AND entry_line_id IN "
+            "(SELECT id FROM lines WHERE aforo_id = ?) ORDER BY id",
+            (camera_id, active["id"]),
         ).fetchall()
     return [dict(r) for r in rows]
 
@@ -383,9 +549,9 @@ def create_line_pair(camera_id: int, name: str, movement: str,
         if not entry or not exitl or entry["camera_id"] != camera_id or exitl["camera_id"] != camera_id:
             raise ValueError("entry_line_id/exit_line_id deben pertenecer a la misma cámara")
         cur = conn.execute(
-            "INSERT INTO lines(camera_id, name, x1, y1, x2, y2, movement, count_side, source, created_at) "
-            "VALUES(?, ?, 0, 0, 0, 0, ?, 'AMBOS', 'pair', ?)",
-            (camera_id, name, movement, datetime.now().isoformat()),
+            "INSERT INTO lines(camera_id, aforo_id, name, x1, y1, x2, y2, movement, count_side, source, created_at) "
+            "VALUES(?, (SELECT aforo_id FROM lines WHERE id = ?), ?, 0, 0, 0, 0, ?, 'AMBOS', 'pair', ?)",
+            (camera_id, entry_line_id, name, movement, datetime.now().isoformat()),
         )
         virtual_line_id = cur.lastrowid
         cur = conn.execute(
@@ -421,10 +587,17 @@ def record_count(camera_id: int, line_id: int, class_name: str,
                  timestamp: Optional[str] = None) -> None:
     ts = timestamp or datetime.now().isoformat()
     with _lock, _connect() as conn:
+        line = conn.execute(
+            "SELECT aforo_id, name, movement FROM lines WHERE id = ?", (line_id,)
+        ).fetchone()
         conn.execute(
-            "INSERT INTO counts(timestamp, camera_id, line_id, class_name, direction, count) "
-            "VALUES(?, ?, ?, ?, ?, ?)",
-            (ts, camera_id, line_id, class_name, direction, count),
+            "INSERT INTO counts(timestamp, camera_id, line_id, aforo_id, line_name, movement, "
+            "class_name, direction, count) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (ts, camera_id, line_id,
+             line["aforo_id"] if line else None,
+             line["name"] if line else None,
+             line["movement"] if line else None,
+             class_name, direction, count),
         )
         conn.commit()
 
@@ -432,7 +605,9 @@ def record_count(camera_id: int, line_id: int, class_name: str,
 def get_unsynced_counts(limit: int = 500) -> List[Dict]:
     """Cruces aún no enviados al servidor central, con datos de cámara/línea."""
     q = """
-        SELECT c.*, cam.name AS camera_name, l.name AS line_name, l.movement AS movement
+        SELECT c.*, cam.name AS camera_name,
+               COALESCE(c.line_name, l.name) AS line_name,
+               COALESCE(c.movement, l.movement) AS movement
         FROM counts c
         LEFT JOIN cameras cam ON cam.id = c.camera_id
         LEFT JOIN lines l ON l.id = c.line_id
@@ -456,9 +631,12 @@ def mark_synced(ids: List[int]) -> None:
 
 def query_counts(camera_id: Optional[int] = None, line_id: Optional[int] = None,
                  class_name: Optional[str] = None, date_from: Optional[str] = None,
-                 date_to: Optional[str] = None, limit: Optional[int] = None) -> List[Dict]:
+                 date_to: Optional[str] = None, limit: Optional[int] = None,
+                 aforo_id: Optional[int] = None) -> List[Dict]:
     q = """
-        SELECT c.*, cam.name AS camera_name, l.name AS line_name, l.movement AS movement
+        SELECT c.*, cam.name AS camera_name,
+               COALESCE(c.line_name, l.name) AS line_name,
+               COALESCE(c.movement, l.movement) AS movement
         FROM counts c
         LEFT JOIN cameras cam ON cam.id = c.camera_id
         LEFT JOIN lines l ON l.id = c.line_id
@@ -468,6 +646,9 @@ def query_counts(camera_id: Optional[int] = None, line_id: Optional[int] = None,
     if camera_id is not None:
         q += " AND c.camera_id = ?"
         params.append(camera_id)
+    if aforo_id is not None:
+        q += " AND c.aforo_id = ?"
+        params.append(aforo_id)
     if line_id is not None:
         q += " AND c.line_id = ?"
         params.append(line_id)
@@ -490,7 +671,7 @@ def query_counts(camera_id: Optional[int] = None, line_id: Optional[int] = None,
 
 
 def summary_by_hour(camera_id: Optional[int] = None, date_from: Optional[str] = None,
-                    date_to: Optional[str] = None) -> List[Dict]:
+                    date_to: Optional[str] = None, aforo_id: Optional[int] = None) -> List[Dict]:
     """Resumen agrupado por hora y clase."""
     q = """
         SELECT substr(c.timestamp, 1, 13) AS hour, c.class_name,
@@ -502,6 +683,9 @@ def summary_by_hour(camera_id: Optional[int] = None, date_from: Optional[str] = 
     if camera_id is not None:
         q += " AND c.camera_id = ?"
         params.append(camera_id)
+    if aforo_id is not None:
+        q += " AND c.aforo_id = ?"
+        params.append(aforo_id)
     if date_from:
         q += " AND c.timestamp >= ?"
         params.append(date_from)

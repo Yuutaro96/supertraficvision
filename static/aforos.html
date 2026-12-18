@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Aforo Vehicular · Aforos</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+  <nav class="navbar">
+    <span class="brand">Aforo Vehicular</span>
+    <a href="/">Dashboard</a>
+    <a href="/cameras">Cámaras</a>
+    <a href="/aforos" class="active">Aforos</a>
+    <a href="/lines">Líneas</a>
+    <a href="/reports">Reportes</a>
+    <a href="/settings">⚙️ Configuración</a>
+    <span class="spacer"></span>
+  </nav>
+
+  <div class="container">
+    <h1>Aforos por intersección</h1>
+    <p class="subtitle">Cada aforo es un levantamiento de una intersección. Las líneas y conteos quedan asociados al aforo activo de la cámara.</p>
+
+    <div class="grid" style="grid-template-columns: minmax(0,1fr) minmax(0,1.4fr);">
+      <div class="card">
+        <h2>Nuevo aforo</h2>
+        <div class="form-row">
+          <div class="field">
+            <label>Cámara</label>
+            <select id="aCamera"></select>
+          </div>
+          <div class="field">
+            <label>Nombre del aforo</label>
+            <input id="aName" placeholder="Ej. Quito y Godina – mañana">
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label>Intersección</label>
+            <input id="aInter" placeholder="Ej. Av. Quito / C. Godina">
+          </div>
+          <div class="field">
+            <label>Tipo</label>
+            <input id="aTipo" placeholder="Ej. En cruz, en T, rotonda">
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label>Carriles</label>
+            <input id="aCarriles" placeholder="Ej. 2 por acceso">
+          </div>
+          <div class="field">
+            <label>Anchos de vía</label>
+            <input id="aAnchos" placeholder="Ej. Quito 7 m, Godina 6 m">
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="field" style="flex:1">
+            <label>Notas</label>
+            <input id="aNotas" placeholder="Observaciones del sitio">
+          </div>
+        </div>
+        <div class="form-row">
+          <label class="check"><input type="checkbox" id="aActivate" checked> Activar al crear (cierra el aforo anterior de la cámara)</label>
+          <button class="btn green" id="aSave">Crear aforo</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Aforos registrados</h2>
+        <table>
+          <thead><tr><th>Nombre</th><th>Intersección</th><th>Estado</th><th>Foto</th><th class="right">Acción</th></tr></thead>
+          <tbody id="aTable"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="/static/js/common.js"></script>
+  <script src="/static/js/aforos.js"></script>
+</body>
+</html>
